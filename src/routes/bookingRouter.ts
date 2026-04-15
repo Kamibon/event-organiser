@@ -1,7 +1,8 @@
 import { Router } from 'express';
-import { Booking } from 'generated/prisma/client';
 
 import HttpStatusCodes from '@src/common/constants/HttpStatusCodes';
+import { HttpError } from '@src/common/utils/httpError';
+import { authMiddleware } from '@src/middlewares/authMiddleware';
 import { CreateBookingRequest } from '@src/models/common/types';
 import {
   createBooking,
@@ -10,12 +11,19 @@ import {
   findBookingById,
   updateBooking,
 } from '@src/services/bookingService';
-import { findUserById } from '@src/services/userService';
 import { findEventById } from '@src/services/eventService';
-import { authMiddleware } from '@src/middlewares/authMiddleware';
+import { findUserById } from '@src/services/userService';
 
 export const bookingRouter = Router();
 const path = '/api/bookings';
+
+const getBookingOr404 = async (id: string) => {
+  const booking = await findBookingById(id);
+  if (!booking) {
+    throw new HttpError(HttpStatusCodes.NOT_FOUND, 'Booking not found');
+  }
+  return booking;
+};
 
 /**
  * @swagger
@@ -24,7 +32,7 @@ const path = '/api/bookings';
  *     description: Operazioni relative alle prenotazioni
  */
 
-bookingRouter.use(authMiddleware)
+bookingRouter.use(authMiddleware);
 
 /**
  * @swagger
@@ -51,9 +59,9 @@ bookingRouter.use(authMiddleware)
  *               status:
  *                 type: string
  *                 enum:
- *                   - confirmed
- *                   - cancelled
- *                 description: Stato della prenotazione. Può essere `confirmed` o `cancelled`.
+ *                   - CONFIRMED
+ *                   - CANCELLED
+ *                 description: Stato della prenotazione. Può essere `CONFIRMED` o `CANCELLED`.
  *             required:
  *               - userId
  *               - eventId
@@ -67,19 +75,19 @@ bookingRouter.use(authMiddleware)
  *         description: Errore interno del server
  */
 bookingRouter.post(path, async (req, res) => {
-  try {
-    const request = req.body as CreateBookingRequest;
-    const user = await findUserById(request.userId);
-    if (!user) throw new Error('This user does not exist');
+  const request = req.body as CreateBookingRequest;
+  const user = await findUserById(request.userId);
+  if (!user)
+    throw new HttpError(HttpStatusCodes.NOT_FOUND, 'This user does not exist');
 
-    const event = await findEventById(request.eventId)
-    if(!event) throw new Error('This event does not exist')
-
-    const result = await createBooking(request);
-    res.status(201).send(result);
-  } catch (error) {
-    res.status(HttpStatusCodes.BAD_REQUEST).send(error.message);
+  const event = await findEventById(request.eventId);
+  if (!event) {
+    throw new HttpError(HttpStatusCodes.NOT_FOUND, 'Event does not exist');
   }
+
+  const result = await createBooking(request);
+
+  return res.status(201).json(result);
 });
 
 /**
@@ -95,9 +103,9 @@ bookingRouter.post(path, async (req, res) => {
  *       200:
  *         description: Lista di prenotazioni
  */
-bookingRouter.get(path, async (req, res) => {
+bookingRouter.get(path, async (_req, res) => {
   const bookings = await findAllBookings();
-  res.send(bookings);
+  return res.status(HttpStatusCodes.OK).json(bookings);
 });
 
 /**
@@ -121,14 +129,10 @@ bookingRouter.get(path, async (req, res) => {
  *         description: La prenotazione con l'id ricercato
  */
 bookingRouter.get(path + '/:id', async (req, res) => {
-  const booking = await findBookingById(req.params.id as string);
-  if (booking) {
-    res.send(booking);
-  } else {
-    res.status(HttpStatusCodes.NOT_FOUND).send('Booking not found');
-  }
-});
+  const booking = await getBookingOr404(req.params.id as string);
 
+  return res.status(HttpStatusCodes.OK).json(booking);
+});
 
 /**
  * @swagger
@@ -147,32 +151,26 @@ bookingRouter.get(path + '/:id', async (req, res) => {
  *     security:
  *       - BearerAuth: []
  *     responses:
- *       200:
+ *       204:
  *         description: Prenotazione eliminata
  */
 bookingRouter.delete(path + '/:id', async (req, res) => {
-  try {
-    const booking = await findBookingById(req.params.id as string);
-    if (booking) {
-      await deleteBooking(req.params.id as string)
-      res.send('Prenotazione eliminata con successo')
-    } else {
-      throw new Error('Booking not found');
-    }
-  } catch (error) {
-    res.status(HttpStatusCodes.NOT_FOUND).send(error.message);
-  }
-})
+  const booking = await getBookingOr404(req.params.id as string);
+
+  if(req.user.id !== booking.userId) throw new Error("You can't delete a booking from another user")
+
+  await deleteBooking(req.params.id as string);
+
+  return res
+    .status(HttpStatusCodes.NO_CONTENT)
+    .json({ message: 'Booking deleted successfully' });
+});
 
 bookingRouter.put(path + '/:id', async (req, res) => {
-  try {
-    const booking = await findBookingById(req.params.id as string);
-    if (booking) {
-      await updateBooking(req.params.id as string, req.body as Booking)
-    } else {
-      throw new Error('Booking not found');
-    }
-  } catch (error) {
-    res.status(HttpStatusCodes.NOT_FOUND).send(error.message);
-  }
+  const booking = await getBookingOr404(req.params.id as string);
+
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+  const updated = await updateBooking(req.params.id as string, req.body);
+
+  return res.status(HttpStatusCodes.OK).json(updated);
 });

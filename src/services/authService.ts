@@ -1,7 +1,6 @@
 import bcrypt from 'bcrypt';
-import jwt from 'jsonwebtoken';
-import { prisma } from 'lib/prisma';  
 import dotenv from 'dotenv';
+import jwt from 'jsonwebtoken';
 import { findUserByEmail } from './userService';
 
 dotenv.config();

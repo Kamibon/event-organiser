@@ -5,6 +5,11 @@ export interface Entity {
   created: Date | string; // @audit
 }
 
+export interface LoginRequest {
+  email: string
+  password: string
+}
+
 export interface CreateEventRequest {  
   title: string,
   description: string

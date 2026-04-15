@@ -1,5 +1,5 @@
 import * as bcrypt from 'bcrypt';
-import { User } from 'generated/prisma/client';
+import { Prisma, User } from 'generated/prisma/client';
 import { prisma } from 'lib/prisma';
 
 const createUser = async (user: User) => {
@@ -8,7 +8,9 @@ const createUser = async (user: User) => {
 
   const salt = await bcrypt.genSalt(10);
   const hashedPassword = await bcrypt.hash(user.password, salt);
-  await prisma.user.create({ data: { ...user, password: hashedPassword } });
+  return await prisma.user.create({
+    data: { ...user, password: hashedPassword },
+  });
 };
 
 const findAllUsers = async () => {
@@ -16,25 +18,25 @@ const findAllUsers = async () => {
 };
 
 const findUserById = async (id: string) => {
-  return await prisma.user.findUnique({ where: { id: id } });
+  return await prisma.user.findUnique({ where: { id } });
 };
 
 const findUserByEmail = async (email: string) => {
-  return await prisma.user.findUnique({ where: { email: email } });
+  return await prisma.user.findUnique({ where: { email } });
 };
 
-const updateUser = async (id: string, data: User) => {
-  await prisma.user.update({ where: { id: id }, data: data });
+const updateUser = async (id: string, data: Prisma.UserUpdateInput) => {
+  await prisma.user.update({ where: { id }, data });
 };
 const deleteUser = async (id: string) => {
-  return await prisma.user.delete({ where: { id: id } });
+  return await prisma.user.delete({ where: { id } });
 };
 
 export {
-  findAllUsers,
-  findUserById,
-  findUserByEmail,
   createUser,
   deleteUser,
+  findAllUsers,
+  findUserByEmail,
+  findUserById,
   updateUser,
 };

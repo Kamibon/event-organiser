@@ -1,10 +1,10 @@
-import { Event } from 'generated/prisma/client';
+import { CreateEventRequest } from '@src/models/common/types';
+import { Prisma } from 'generated/prisma/client';
 import { prisma } from 'lib/prisma';
 
-import { CreateEventRequest } from '@src/models/common/types';
 
 const createEvent = async (event: CreateEventRequest) => {
-  await prisma.event.create({ data: event });
+  return await prisma.event.create({ data: event });
 };
 
 const findAllEvents = async () => {
@@ -12,14 +12,15 @@ const findAllEvents = async () => {
 };
 
 const findEventById = async (id: string) => {
-  return await prisma.event.findUnique({ where: { id: id } });
+  return await prisma.event.findUnique({ where: { id } });
 };
 
-const updateEvent = async (id: string, data: Event) => {
-  await prisma.event.update({ where: { id: id }, data: data });
+const updateEvent = async (id: string, data: Prisma.EventUpdateInput) => {
+  await prisma.event.update({ where: { id }, data });
 };
 const deleteEvent = async (id: string) => {
-  return await prisma.event.delete({ where: { id: id } });
+  return await prisma.event.delete({ where: { id } });
 };
 
-export { findAllEvents, findEventById, createEvent, deleteEvent, updateEvent };
+export { createEvent, deleteEvent, findAllEvents, findEventById, updateEvent };
+

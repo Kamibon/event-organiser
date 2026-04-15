@@ -1,10 +1,12 @@
 import { Router } from 'express';
-import { User } from 'generated/prisma/client';
+import { Role, User } from 'generated/prisma/client';
 import { prisma } from 'lib/prisma';
 
 import HttpStatusCodes from '@src/common/constants/HttpStatusCodes';
+import { HttpError } from '@src/common/utils/httpError';
 import { authMiddleware } from '@src/middlewares/authMiddleware';
-import { isAdmin } from '@src/middlewares/rolesMiddleware';
+import { authorize } from '@src/middlewares/rolesMiddleware';
+import { LoginRequest } from '@src/models/common/types';
 import { loginUser } from '@src/services/authService';
 import {
   createUser,
@@ -17,6 +19,14 @@ import {
 
 export const userRouter = Router();
 const path = '/api/users';
+
+const getUserOr404 = async (id: string) => {
+  const user = await findUserById(id);
+  if (!user) {
+    throw new HttpError(HttpStatusCodes.NOT_FOUND, 'Event not found');
+  }
+  return user;
+};
 
 /**
  * @swagger
@@ -53,11 +63,12 @@ const path = '/api/users';
  *         description: Utente loggato con successo!
  */
 userRouter.post(path + '/login', async (req, res) => {
+  const request = (await req.body) as LoginRequest;
   try {
-    const token = await loginUser(req.body.email, req.body.password);
+    const token = await loginUser(request.email, request.password);
     res.send(token);
   } catch (error) {
-    res.status(HttpStatusCodes.UNAUTHORIZED).send(error.message);
+    res.status(HttpStatusCodes.UNAUTHORIZED).send('Credentials not valid');
   }
 });
 
@@ -90,7 +101,7 @@ userRouter.post(path + '/login', async (req, res) => {
  *                   - USER
  *                   - ORGANIZER
  *                   - ADMIN
- *                 description: Ruolo dell'utente. 
+ *                 description: Ruolo dell'utente.
  *             required:
  *               - email
  *               - password
@@ -113,7 +124,7 @@ userRouter.post(path, async (req, res) => {
     const result = createUser(request);
     res.status(HttpStatusCodes.CREATED).send(result);
   } catch (error) {
-    res.status(HttpStatusCodes.BAD_REQUEST);
+    res.status(HttpStatusCodes.BAD_REQUEST).send(error);
   }
 });
 
@@ -130,10 +141,26 @@ userRouter.post(path, async (req, res) => {
  *       200:
  *         description: Lista di utenti
  */
-userRouter.get(path, authMiddleware, isAdmin, async (req, res) => {
-  const users = await findAllUsers();
-  res.send(users);
-});
+userRouter.get(
+  path,
+  authMiddleware,
+  authorize(Role.ADMIN),
+  async (req, res) => {
+    try {
+      const users = await findAllUsers();
+      res.send(users);
+    } catch (error) {
+      if (error instanceof Error) {
+        throw new HttpError(
+          HttpStatusCodes.INTERNAL_SERVER_ERROR,
+          error.message,
+        );
+      } else {
+        res.send('Unknown error');
+      }
+    }
+  },
+);
 
 /**
  * @swagger
@@ -156,12 +183,8 @@ userRouter.get(path, authMiddleware, isAdmin, async (req, res) => {
  *         description: L'utente con l'id ricercato
  */
 userRouter.get(path + '/:id', authMiddleware, async (req, res) => {
-  const user = await findUserById(req.params.id as string);
-  if (user) {
-    res.send(user);
-  } else {
-    res.status(HttpStatusCodes.NOT_FOUND).send('User not found');
-  }
+  const user = await getUserOr404(req.params.id);
+  res.send(user);
 });
 
 /**
@@ -184,28 +207,24 @@ userRouter.get(path + '/:id', authMiddleware, async (req, res) => {
  *       200:
  *         description: Utente eliminato
  */
-userRouter.delete(path + '/:id', authMiddleware, async (req, res) => {
-  const user = await findUserById(req.params.id as string);
-  if (user) {
-    const events = await prisma.event.findMany({
-      where: { organizerId: req.params.id as string },
-    });
+userRouter.delete(path + '/:id', authorize(Role.ADMIN), async (req, res) => {
+  const user = await getUserOr404(req.params.id);
 
-    if (events.length > 0) {
-      res.status(HttpStatusCodes.FORBIDDEN).send("Can't delete users with organized events")
-    }
-    await deleteUser(req.params.id as string);
-    res.send('User deleted');
-  } else {
-    res.status(HttpStatusCodes.NOT_FOUND).send('User not found');
+  const events = await prisma.event.findMany({
+    where: { organizerId: req.params.id },
+  });
+
+  if (events.length > 0) {
+    throw new HttpError(
+      HttpStatusCodes.FORBIDDEN,
+      "Can't delete users with organized events",
+    );
   }
+  await deleteUser(req.params.id);
+  res.send('User deleted');
 });
 
 userRouter.put(path + '/:id', authMiddleware, async (req, res) => {
-  const user = await findUserById(req.params.id as string);
-  if (user) {
-    await updateUser(req.params.id as string, req.body as User);
-  } else {
-    res.status(HttpStatusCodes.NOT_FOUND).send('User not found');
-  }
+  const user = await getUserOr404(req.params.id);
+  await updateUser(req.params.id, req.body as User);
 });

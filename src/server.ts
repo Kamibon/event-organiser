@@ -7,10 +7,10 @@ import HttpStatusCodes from '@src/common/constants/HttpStatusCodes';
 import { RouteError } from '@src/common/utils/route-errors';
 
 import EnvVars, { NodeEnvs } from './common/constants/env';
-import { userRouter } from './routes/userRouter';
-import { eventRouter } from './routes/eventRouter';
+import { errorHandler } from './middlewares/errorMiddleware';
 import { bookingRouter } from './routes/bookingRouter';
-
+import { eventRouter } from './routes/eventRouter';
+import { userRouter } from './routes/userRouter';
 import setupSwagger from './swagger';
 
 /******************************************************************************
@@ -53,8 +53,9 @@ app.use((err: Error, _: Request, res: Response, next: NextFunction) => {
   return next(err);
 });
 
-app.use(userRouter)
-app.use(eventRouter)
-app.use(bookingRouter)
+app.use(userRouter);
+app.use(eventRouter);
+app.use(bookingRouter);
+app.use(errorHandler);
 
 export default app;

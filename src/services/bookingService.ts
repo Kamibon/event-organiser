@@ -1,10 +1,10 @@
-import { Booking } from 'generated/prisma/client';
+import { CreateBookingRequest } from '@src/models/common/types';
+import { Prisma } from 'generated/prisma/client';
 import { prisma } from 'lib/prisma';
 
-import { CreateBookingRequest } from '@src/models/common/types';
 
 const createBooking = async (booking: CreateBookingRequest) => {
-  await prisma.booking.create({ data: booking });
+  return await prisma.booking.create({ data: booking });
 };
 
 const findAllBookings = async () => {
@@ -12,14 +12,15 @@ const findAllBookings = async () => {
 };
 
 const findBookingById = async (id: string) => {
-  return await prisma.booking.findUnique({ where: { id: id } });
+  return await prisma.booking.findUnique({ where: { id } });
 };
 
-const updateBooking = async (id: string, data: Booking) => {
-  await prisma.booking.update({ where: { id: id }, data: data });
+const updateBooking = async (id: string, data: Prisma.BookingUpdateInput) => {
+  await prisma.booking.update({ where: { id }, data });
 };
 const deleteBooking = async (id: string) => {
-  return await prisma.booking.delete({ where: { id: id } });
+  return await prisma.booking.delete({ where: { id } });
 };
 
-export { findAllBookings, findBookingById, createBooking, deleteBooking, updateBooking };
+export { createBooking, deleteBooking, findAllBookings, findBookingById, updateBooking };
+

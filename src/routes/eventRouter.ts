@@ -1,9 +1,10 @@
-import { Router } from 'express';
-import { Event } from 'generated/prisma/client';
+import { Response, Router } from 'express';
+import { Event, Role } from 'generated/prisma/client';
 
 import HttpStatusCodes from '@src/common/constants/HttpStatusCodes';
+import { HttpError } from '@src/common/utils/httpError';
 import { authMiddleware } from '@src/middlewares/authMiddleware';
-import { isOrganizer } from '@src/middlewares/rolesMiddleware';
+import { authorize } from '@src/middlewares/rolesMiddleware';
 import { CreateEventRequest } from '@src/models/common/types';
 import {
   createEvent,
@@ -14,10 +15,20 @@ import {
 } from '@src/services/eventService';
 import { findUserById } from '@src/services/userService';
 
+import { ReqWithUser } from './common/express-types';
+
 export const eventRouter = Router();
 const path = '/api/events';
 
 eventRouter.use(authMiddleware);
+
+const getEventOr404 = async (id: string) => {
+  const event = await findEventById(id);
+  if (!event) {
+    throw new HttpError(HttpStatusCodes.NOT_FOUND, 'Event not found');
+  }
+  return event;
+};
 
 /**
  * @swagger
@@ -25,7 +36,6 @@ eventRouter.use(authMiddleware);
  *   - name: Events
  *     description: Operazioni relative agli eventi
  */
-
 
 /**
  * @swagger
@@ -69,20 +79,43 @@ eventRouter.use(authMiddleware);
  *               - password
  *     responses:
  *       201:
- *         description: Utente loggato con successo!
+ *         description: Evento creato con successo!
  */
-eventRouter.post(path, isOrganizer, async (req, res) => {
-  try {
-    const request = req.body as CreateEventRequest;
-    const organizer = await findUserById(req.user.userId);
-    if (!organizer) throw new Error('This organizer does not exist');
+eventRouter.post(
+  path,
+  authorize(Role.ORGANIZER),
+  async (req: ReqWithUser, res: Response) => {
+    try {
+      const request = req.body as unknown as CreateEventRequest;
+      const organizer = await findUserById(req.user!.userId);
+      if (!organizer) throw new Error('This organizer does not exist');
 
-    const result = await createEvent({ ...request, organizerId: req.user.userId });
-    res.status(201).send(result);
-  } catch (error) {
-    res.status(HttpStatusCodes.BAD_REQUEST).send(error.message);
-  }
-});
+      if (request.totalSeats <= 0 || request.availableSeats <= 0)
+        throw new Error("You can't create an event with no seats");
+
+      if (!request.location.trim())
+        throw new Error('You must specify a location');
+
+      if (new Date(request.date) < new Date())
+        throw new Error("You can't create an event with a date before today");
+
+      const result = await createEvent({
+        ...request,
+        organizerId: req.user!.userId,
+      });
+      res.status(201).send(result);
+    } catch (error) {
+      if (error instanceof Error) {
+        throw new HttpError(HttpStatusCodes.BAD_REQUEST, error.message);
+      } else {
+        throw new HttpError(
+          HttpStatusCodes.INTERNAL_SERVER_ERROR,
+          'Unknown error',
+        );
+      }
+    }
+  },
+);
 
 /**
  * @swagger
@@ -98,8 +131,19 @@ eventRouter.post(path, isOrganizer, async (req, res) => {
  *         description: Lista di eventi
  */
 eventRouter.get(path, async (req, res) => {
-  const events = await findAllEvents();
-  res.send(events);
+  try {
+    const events = await findAllEvents();
+    res.send(events);
+  } catch (error) {
+    if (error instanceof Error) {
+      throw new HttpError(HttpStatusCodes.BAD_REQUEST, error.message);
+    } else {
+      throw new HttpError(
+        HttpStatusCodes.INTERNAL_SERVER_ERROR,
+        'Unknown error',
+      );
+    }
+  }
 });
 
 /**
@@ -123,12 +167,8 @@ eventRouter.get(path, async (req, res) => {
  *         description: L'evento con l'id ricercato
  */
 eventRouter.get(path + '/:id', async (req, res) => {
-  const event = await findEventById(req.params.id as string);
-  if (event) {
-    res.send(event);
-  } else {
-    res.status(HttpStatusCodes.NOT_FOUND).send('Event not found');
-  }
+  const event = await getEventOr404(req.params.id as string);
+  res.send(event);
 });
 
 /**
@@ -141,7 +181,51 @@ eventRouter.get(path + '/:id', async (req, res) => {
  *     parameters:
  *       - name: id
  *         in: path
- *         description: ID dell'utente
+ *         description: ID dell'evento
+ *         required: true
+ *         schema:
+ *           type: string
+ *     security:
+ *       - BearerAuth: []
+ *     responses:
+ *       204:
+ *         description: Evento eliminato
+ *       404:
+ *         description: Evento non trovato
+ *       403:
+ *         description: Forbidden
+ */
+eventRouter.delete(
+  path + '/:id',
+  authorize(Role.ORGANIZER),
+  async (req: ReqWithUser, res: Response) => {
+    try {
+      const event = await getEventOr404(req.params.id);
+
+      if (event.organizerId !== req.user!.userId)
+        throw new HttpError(
+          HttpStatusCodes.FORBIDDEN,
+          'You are not the organizer of this event',
+        );
+      await deleteEvent(req.params.id);
+      res.status(HttpStatusCodes.NO_CONTENT).send('Event deleted successfully');
+    } catch (error) {
+      throw new HttpError(HttpStatusCodes.NOT_FOUND, 'Event not found');
+    }
+  },
+);
+
+/**
+ * @swagger
+ * /events/{id}:
+ *   put:
+ *     tags:
+ *       - Events
+ *     description: Modifica un evento tramite il suo id
+ *     parameters:
+ *       - name: id
+ *         in: path
+ *         description: ID dell'evento
  *         required: true
  *         schema:
  *           type: string
@@ -149,33 +233,28 @@ eventRouter.get(path + '/:id', async (req, res) => {
  *       - BearerAuth: []
  *     responses:
  *       200:
- *         description: Evento eliminato
+ *         description: Evento modificato
+ *       404:
+ *         description: Evento non trovato
+ *       403:
+ *         description: Forbidden
  */
-eventRouter.delete(path + '/:id', isOrganizer, async(req, res)=>{
-  try {
-    const event = await findEventById(req.params.id as string);
-    if (event) {
-      if(event.organizerId !== req.user.userId ) res.status(HttpStatusCodes.FORBIDDEN).send('You are not the organizer of this event')
-      await deleteEvent(req.params.id as string);
-      res.send('Evento eliminato con successo')
-    } else {
-      throw new Error('Event not found');
+eventRouter.put(
+  path + '/:id',
+  authorize(Role.ORGANIZER),
+  async (req: ReqWithUser, res) => {
+    try {
+      const event = await getEventOr404(req.params.id);
+      if (req.user?.id !== event.organizerId) {
+        throw new HttpError(
+          HttpStatusCodes.FORBIDDEN,
+          'You are not the organizer of this event',
+        );
+      }
+      await updateEvent(req.params.id, req.body as Event);
+      res.send('Event updated successfully');
+    } catch (error) {
+      throw new HttpError(HttpStatusCodes.NOT_FOUND, 'Event not found');
     }
-  } catch (error) {
-    res.status(HttpStatusCodes.NOT_FOUND).send(error.message);
-  }
-})
-
-eventRouter.put(path + '/:id', isOrganizer, async (req, res) => {
-  try {
-    const event = await findEventById(req.params.id as string);
-    if (event) {
-      await updateEvent(req.params.id as string, req.body as Event);
-      res.send('Evento aggiornato con successo')
-    } else {
-      throw new Error('Event not found');
-    }
-  } catch (error) {
-    res.status(HttpStatusCodes.NOT_FOUND).send(error.message);
-  }
-});
+  },
+);
